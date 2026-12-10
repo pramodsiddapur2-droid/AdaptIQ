@@ -170,6 +170,10 @@ def test_openapi_lists_material_and_plan_contracts(tmp_path, monkeypatch):
     assert "/api/v1/materials" in specification["paths"]
     assert "/api/v1/materials/{material_id}" in specification["paths"]
     assert "/api/v1/plans/{plan_id}/progress" in specification["paths"]
+    schedule_endpoint = specification["paths"]["/api/v1/plans/{plan_id}/schedule"]
+    assert "patch" in schedule_endpoint
+    assert "ScheduleUpdate" in specification["components"]["schemas"]
+    assert "ScheduleAdaptationRead" in specification["components"]["schemas"]
     assert "TrainingPlanCreate" in specification["components"]["schemas"]
 
 

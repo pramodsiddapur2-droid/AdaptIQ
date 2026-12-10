@@ -46,6 +46,12 @@ class MaterialTopic:
 
 
 @dataclass(frozen=True)
+class TopicPrerequisite:
+    topic_id: str
+    prerequisite_topic_id: str
+
+
+@dataclass(frozen=True)
 class TrainingPlan:
     id: str
     learner_goal: str

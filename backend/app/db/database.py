@@ -47,6 +47,19 @@ CREATE TABLE IF NOT EXISTS material_topics (
     PRIMARY KEY (material_id, topic_id)
 );
 
+CREATE TABLE IF NOT EXISTS topic_chunks (
+    topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    chunk_id TEXT NOT NULL REFERENCES content_chunks(id) ON DELETE CASCADE,
+    PRIMARY KEY (topic_id, chunk_id)
+);
+
+CREATE TABLE IF NOT EXISTS topic_prerequisites (
+    topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    prerequisite_topic_id TEXT NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+    PRIMARY KEY (topic_id, prerequisite_topic_id),
+    CHECK (topic_id != prerequisite_topic_id)
+);
+
 CREATE TABLE IF NOT EXISTS training_plans (
     id TEXT PRIMARY KEY,
     learner_goal TEXT NOT NULL,
@@ -77,6 +90,15 @@ CREATE TABLE IF NOT EXISTS plan_item_prerequisites (
     CHECK (plan_item_id != prerequisite_item_id)
 );
 
+CREATE TABLE IF NOT EXISTS plan_item_sessions (
+    id TEXT PRIMARY KEY,
+    plan_item_id TEXT NOT NULL REFERENCES plan_items(id) ON DELETE CASCADE,
+    session_index INTEGER NOT NULL CHECK (session_index >= 0),
+    scheduled_date TEXT NOT NULL,
+    scheduled_hours REAL NOT NULL CHECK (scheduled_hours > 0),
+    UNIQUE (plan_item_id, session_index)
+);
+
 CREATE TABLE IF NOT EXISTS progress_entries (
     id TEXT PRIMARY KEY,
     plan_item_id TEXT NOT NULL REFERENCES plan_items(id) ON DELETE CASCADE,
@@ -87,6 +109,10 @@ CREATE TABLE IF NOT EXISTS progress_entries (
     notes TEXT,
     updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_topic_chunks_chunk_id ON topic_chunks(chunk_id);
+CREATE INDEX IF NOT EXISTS idx_topic_prerequisites_prerequisite
+    ON topic_prerequisites(prerequisite_topic_id);
 """
 
 
@@ -102,8 +128,58 @@ def initialize_database(database_path: Path = DATABASE_PATH) -> None:
     connection = connect(database_path)
     try:
         connection.executescript(SCHEMA)
+        _apply_additive_migrations(connection)
+        connection.commit()
     finally:
         connection.close()
+
+
+def _apply_additive_migrations(connection: sqlite3.Connection) -> None:
+    topic_additions = {
+        "category": "TEXT NOT NULL DEFAULT 'general'",
+        "difficulty_level": "TEXT NOT NULL DEFAULT 'intermediate'",
+        "importance_score": "REAL NOT NULL DEFAULT 0.5",
+    }
+    plan_additions = {
+        "learner_skill_level": "TEXT NOT NULL DEFAULT 'beginner'",
+        "available_hours_per_day": "REAL NOT NULL DEFAULT 1.0",
+        "target_duration_days": "INTEGER NOT NULL DEFAULT 28",
+        "existing_knowledge_json": "TEXT NOT NULL DEFAULT '[]'",
+        "deferred_topics_json": "TEXT NOT NULL DEFAULT '[]'",
+        "generation_method": "TEXT NOT NULL DEFAULT 'rule_based'",
+    }
+    plan_item_additions = {
+        "activity_type": "TEXT NOT NULL DEFAULT 'learning'",
+        "learning_objective": "TEXT NOT NULL DEFAULT ''",
+        "practice_activity": "TEXT NOT NULL DEFAULT ''",
+        "revision_activity": "TEXT NOT NULL DEFAULT ''",
+        "priority_score": "REAL NOT NULL DEFAULT 0.5",
+        "priority_rationale": "TEXT NOT NULL DEFAULT ''",
+    }
+    _add_missing_columns(connection, "topics", topic_additions)
+    added_plan_columns = _add_missing_columns(
+        connection, "training_plans", plan_additions
+    )
+    if "available_hours_per_day" in added_plan_columns:
+        connection.execute(
+            "UPDATE training_plans SET available_hours_per_day = hours_per_week / 7.0"
+        )
+    _add_missing_columns(connection, "plan_items", plan_item_additions)
+
+
+def _add_missing_columns(
+    connection: sqlite3.Connection, table: str, additions: dict[str, str]
+) -> set[str]:
+    existing_columns = {
+        row["name"]
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    added_columns: set[str] = set()
+    for column, definition in additions.items():
+        if column not in existing_columns:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            added_columns.add(column)
+    return added_columns
 
 
 def get_connection(request: Request) -> Generator[sqlite3.Connection, None, None]:
