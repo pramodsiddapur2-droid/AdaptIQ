@@ -1,6 +1,8 @@
 from io import BytesIO
 import hashlib
+from pathlib import Path
 
+from fastapi import HTTPException
 import pymupdf
 from docx import Document
 from fastapi.testclient import TestClient
@@ -8,6 +10,8 @@ from pydantic import ValidationError
 import pytest
 
 from app.main import app
+from app.api.routes.materials import _read_upload_bytes
+from app.core.config import _positive_int_setting
 from app.schemas.plans import TrainingPlanCreate
 from app.services.document_processing import CHUNK_SIZE, split_text_into_chunks
 
@@ -159,6 +163,76 @@ def test_upload_rejects_unsupported_file_type(tmp_path, monkeypatch):
         )
 
     assert response.status_code == 415
+
+
+def test_upload_rejects_files_over_configured_size(tmp_path, monkeypatch):
+    configure_test_storage(tmp_path, monkeypatch)
+    monkeypatch.setattr("app.api.routes.materials.MAX_UPLOAD_SIZE_BYTES", 8)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/materials",
+            files={"file": ("lesson.pdf", b"123456789", "application/pdf")},
+        )
+
+    assert response.status_code == 413
+
+
+def test_bounded_upload_reader_stops_before_reading_unbounded_content(monkeypatch):
+    class FailingAfterLimit:
+        def __init__(self):
+            self.reads = 0
+
+        def read(self, size):
+            self.reads += 1
+            if self.reads == 1:
+                return b"x" * size
+            raise AssertionError("reader continued after size limit was exceeded")
+
+    upload = type("Upload", (), {"file": FailingAfterLimit()})()
+    monkeypatch.setattr("app.api.routes.materials.MAX_UPLOAD_SIZE_BYTES", 8)
+
+    with pytest.raises(HTTPException) as error:
+        _read_upload_bytes(upload)
+
+    assert error.value.status_code == 413
+
+
+def test_upload_cleans_temporary_file_when_storage_rename_fails(tmp_path, monkeypatch):
+    _, upload_dir = configure_test_storage(tmp_path, monkeypatch)
+    original_replace = Path.replace
+
+    def fail_upload_rename(source, target):
+        if source.name.endswith(".uploading"):
+            raise OSError("simulated storage failure")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", fail_upload_rename)
+    content = create_pdf("Storage failure cleanup")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/api/v1/materials",
+            files={"file": ("lesson.pdf", content, "application/pdf")},
+        )
+        listing = client.get("/api/v1/materials")
+
+    assert response.status_code == 500
+    assert listing.json()["total"] == 0
+    assert not list(upload_dir.glob("*"))
+
+
+def test_upload_size_setting_must_be_positive_integer(monkeypatch):
+    monkeypatch.setenv("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", "2048")
+    assert _positive_int_setting("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", 1) == 2048
+
+    monkeypatch.setenv("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", "0")
+    with pytest.raises(ValueError, match="positive integer"):
+        _positive_int_setting("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", 1)
+
+    monkeypatch.setenv("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", "invalid")
+    with pytest.raises(ValueError, match="positive integer"):
+        _positive_int_setting("ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", 1)
 
 
 def test_openapi_lists_material_and_plan_contracts(tmp_path, monkeypatch):
