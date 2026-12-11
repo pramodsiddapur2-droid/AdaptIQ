@@ -54,6 +54,24 @@ TOPIC_RULES = (
         "Common data structures, algorithmic thinking, and complexity.",
     ),
     TopicRule(
+        "Stack",
+        "programming",
+        "intermediate",
+        True,
+        False,
+        0.82,
+        (
+            "stack",
+            "stack overflow",
+            "stack underflow",
+            "array implementation of stack",
+        ),
+        (
+            "The stack data structure, including push and pop operations, overflow, "
+            "underflow, and array implementation."
+        ),
+    ),
+    TopicRule(
         "SQL and Relational Databases", "data", "beginner", True, False, 0.76,
         ("relational databases", "relational database", "sql"),
         "Relational data modeling and SQL queries.",
@@ -206,6 +224,18 @@ def identify_topic_candidates(chunks: list[sqlite3.Row]) -> list[dict[str, objec
             matching_aliases = [
                 alias for alias in rule.aliases if _contains_phrase(text, alias)
             ]
+            if rule.name == "Stack" and _contains_phrase(text, "stack"):
+                matching_aliases.extend(
+                    term
+                    for term in (
+                        "push",
+                        "pop",
+                        "overflow",
+                        "underflow",
+                        "array implementation",
+                    )
+                    if _contains_phrase(text, term)
+                )
             if not matching_aliases:
                 continue
             matched_rules.add(rule.name)

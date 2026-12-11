@@ -1,6 +1,8 @@
+from io import BytesIO
 import sqlite3
 
 import pymupdf
+from docx import Document
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -15,10 +17,33 @@ def create_pdf(text: str) -> bytes:
     return content
 
 
+def create_docx(text: str) -> bytes:
+    document = Document()
+    document.add_paragraph(text)
+    stream = BytesIO()
+    document.save(stream)
+    return stream.getvalue()
+
+
 def upload_pdf(client: TestClient, filename: str, text: str) -> str:
     response = client.post(
         "/api/v1/materials",
         files={"file": (filename, create_pdf(text), "application/pdf")},
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def upload_docx(client: TestClient, filename: str, text: str) -> str:
+    response = client.post(
+        "/api/v1/materials",
+        files={
+            "file": (
+                filename,
+                create_docx(text),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
     )
     assert response.status_code == 201
     return response.json()["id"]
@@ -60,6 +85,55 @@ def test_identify_topics_deduplicates_and_links_source_chunks(tmp_path, monkeypa
         assert topic["source_chunk_ids"]
         assert 0 <= topic["importance_score"] <= 1
         assert "Importance =" in topic["rationale"]
+
+
+def test_identify_stack_from_docx_terms(tmp_path, monkeypatch):
+    database_path = tmp_path / "topics.sqlite3"
+    monkeypatch.setattr("app.main.DATABASE_PATH", database_path)
+    monkeypatch.setattr("app.api.routes.materials.UPLOAD_DIR", tmp_path / "uploads")
+
+    with TestClient(app) as client:
+        material_id = upload_docx(
+            client,
+            "stack.docx",
+            "Stack, Push, Pop, Overflow, Underflow, Array Implementation.",
+        )
+        identified = client.post(
+            f"/api/v1/materials/{material_id}/topics/identify"
+        )
+
+    assert identified.status_code == 200
+    response = identified.json()
+    assert response["identified_count"] == 1
+    stack = response["items"][0]
+    assert stack["name"] == "Stack"
+    assert stack["category"] == "programming"
+    assert stack["difficulty_level"] == "intermediate"
+    assert stack["is_foundational"] is True
+    assert stack["importance_score"] == 0.575
+    assert stack["source_material_ids"] == [material_id]
+    assert stack["source_chunk_ids"]
+
+
+def test_generic_push_and_pop_terms_do_not_identify_stack(tmp_path, monkeypatch):
+    database_path = tmp_path / "topics.sqlite3"
+    monkeypatch.setattr("app.main.DATABASE_PATH", database_path)
+    monkeypatch.setattr("app.api.routes.materials.UPLOAD_DIR", tmp_path / "uploads")
+
+    with TestClient(app) as client:
+        material_id = upload_docx(
+            client,
+            "unrelated.docx",
+            "Pop music and push notifications are unrelated to this example.",
+        )
+        identified = client.post(
+            f"/api/v1/materials/{material_id}/topics/identify"
+        )
+
+    assert identified.status_code == 422
+    assert identified.json()["detail"] == (
+        "No recognizable topics or useful section headings were found."
+    )
 
 
 def test_topic_identification_deduplicates_topics_across_materials(

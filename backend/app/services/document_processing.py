@@ -6,6 +6,8 @@ import zlib
 import pymupdf
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 from lxml.etree import XMLSyntaxError
 
 
@@ -132,31 +134,42 @@ def _extract_docx(file_bytes: bytes) -> list[ExtractedBlock]:
     section_text: list[str] = []
     blocks: list[ExtractedBlock] = []
 
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        if paragraph.style and paragraph.style.name.startswith("Heading"):
-            if section_text:
-                blocks.append(
-                    ExtractedBlock(
-                        text="\n".join(section_text),
-                        section_label=section_label,
+    for item in document.iter_inner_content():
+        if isinstance(item, Paragraph):
+            text = item.text.strip()
+            if not text:
+                continue
+            if item.style and item.style.name.startswith("Heading"):
+                if section_text:
+                    blocks.append(
+                        ExtractedBlock(
+                            text="\n".join(section_text),
+                            section_label=section_label,
+                        )
                     )
-                )
-                section_text = []
-            section_label = text
-        else:
-            section_text.append(text)
-
-    for table in document.tables:
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-            if cells:
-                section_text.append(" | ".join(cells))
+                    section_text = []
+                elif section_label:
+                    blocks.append(
+                        ExtractedBlock(
+                            text=section_label,
+                            section_label=section_label,
+                        )
+                    )
+                section_label = text
+            else:
+                section_text.append(text)
+        elif isinstance(item, Table):
+            for row in item.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    section_text.append(" | ".join(cells))
 
     if section_text:
         blocks.append(
             ExtractedBlock(text="\n".join(section_text), section_label=section_label)
+        )
+    elif section_label:
+        blocks.append(
+            ExtractedBlock(text=section_label, section_label=section_label)
         )
     return blocks

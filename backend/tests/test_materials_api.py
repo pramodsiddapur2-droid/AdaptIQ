@@ -98,6 +98,75 @@ def test_upload_docx_extracts_text_and_lists_file(tmp_path, monkeypatch):
     assert list(upload_dir.glob("*.docx"))
 
 
+def test_docx_preserves_paragraph_table_order_and_section_labels(
+    tmp_path, monkeypatch
+):
+    configure_test_storage(tmp_path, monkeypatch)
+    document = Document()
+    document.add_heading("First section", level=1)
+    document.add_paragraph("Paragraph before table.")
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0).text = "Table content."
+    document.add_paragraph("Paragraph after table.")
+    document.add_heading("Second section", level=1)
+    document.add_paragraph("Final paragraph.")
+    stream = BytesIO()
+    document.save(stream)
+
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v1/materials",
+            files={
+                "file": (
+                    "ordered.docx",
+                    stream.getvalue(),
+                    "application/octet-stream",
+                )
+            },
+        )
+        details = client.get(f"/api/v1/materials/{uploaded.json()['id']}")
+
+    assert uploaded.status_code == 201
+    chunks = details.json()["chunks"]
+    assert [chunk["section_label"] for chunk in chunks] == [
+        "First section",
+        "Second section",
+    ]
+    assert [chunk["extracted_text"] for chunk in chunks] == [
+        "Paragraph before table.\nTable content.\nParagraph after table.",
+        "Final paragraph.",
+    ]
+
+
+def test_heading_only_docx_preserves_heading_as_extractable_text(
+    tmp_path, monkeypatch
+):
+    configure_test_storage(tmp_path, monkeypatch)
+    document = Document()
+    document.add_heading("Stack", level=1)
+    stream = BytesIO()
+    document.save(stream)
+
+    with TestClient(app) as client:
+        uploaded = client.post(
+            "/api/v1/materials",
+            files={
+                "file": (
+                    "heading-only.docx",
+                    stream.getvalue(),
+                    "application/octet-stream",
+                )
+            },
+        )
+        details = client.get(f"/api/v1/materials/{uploaded.json()['id']}")
+
+    assert uploaded.status_code == 201
+    assert details.status_code == 200
+    assert len(details.json()["chunks"]) == 1
+    assert details.json()["chunks"][0]["section_label"] == "Stack"
+    assert details.json()["chunks"][0]["extracted_text"] == "Stack"
+
+
 def test_docx_chunks_long_text(tmp_path, monkeypatch):
     configure_test_storage(tmp_path, monkeypatch)
     content = create_docx("learning " * (CHUNK_SIZE // len("learning ") * 2))
