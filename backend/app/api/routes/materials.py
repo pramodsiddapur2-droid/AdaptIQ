@@ -25,6 +25,7 @@ from app.services.materials import calculate_sha256
 router = APIRouter(prefix="/materials", tags=["materials"])
 
 ALLOWED_FILE_TYPES = {"pdf", "docx"}
+UPLOAD_READ_SIZE = 64 * 1024
 
 
 def _material_read(material: Material) -> MaterialRead:
@@ -37,6 +38,24 @@ def _material_read(material: Material) -> MaterialRead:
         created_at=material.created_at,
         updated_at=material.updated_at,
     )
+
+
+def _read_upload_bytes(file: UploadFile) -> bytes:
+    content = bytearray()
+    while True:
+        part = file.file.read(UPLOAD_READ_SIZE)
+        if not part:
+            break
+        content.extend(part)
+        if len(content) > MAX_UPLOAD_SIZE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=(
+                    "The uploaded file is too large. Maximum size is "
+                    f"{MAX_UPLOAD_SIZE_BYTES} bytes."
+                ),
+            )
+    return bytes(content)
 
 
 @router.post(
@@ -73,15 +92,7 @@ def upload_material(
             ),
         )
 
-    file_bytes = file.file.read(MAX_UPLOAD_SIZE_BYTES + 1)
-    if len(file_bytes) > MAX_UPLOAD_SIZE_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=(
-                "File exceeds the configured maximum size of "
-                f"{MAX_UPLOAD_SIZE_BYTES} bytes."
-            ),
-        )
+    file_bytes = _read_upload_bytes(file)
     if not file_bytes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -113,9 +124,14 @@ def upload_material(
     now = datetime.now(timezone.utc).isoformat()
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     storage_path = UPLOAD_DIR / f"{material_id}.{file_type}"
-    storage_path.write_bytes(file_bytes)
+    temporary_path = UPLOAD_DIR / f".{material_id}.{file_type}.uploading"
+
+    def cleanup_files() -> None:
+        temporary_path.unlink(missing_ok=True)
+        storage_path.unlink(missing_ok=True)
 
     try:
+        temporary_path.write_bytes(file_bytes)
         connection.execute(
             """
             INSERT INTO materials
@@ -151,10 +167,11 @@ def upload_material(
                 for chunk in chunks
             ],
         )
+        temporary_path.replace(storage_path)
         connection.commit()
     except sqlite3.IntegrityError:
         connection.rollback()
-        storage_path.unlink(missing_ok=True)
+        cleanup_files()
         existing_row = connection.execute(
             "SELECT * FROM materials WHERE sha256_hash = ?", (file_hash,)
         ).fetchone()
@@ -169,7 +186,11 @@ def upload_material(
         )
     except sqlite3.Error:
         connection.rollback()
-        storage_path.unlink(missing_ok=True)
+        cleanup_files()
+        raise
+    except Exception:
+        connection.rollback()
+        cleanup_files()
         raise
 
     return MaterialUploadRead(

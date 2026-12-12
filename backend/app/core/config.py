@@ -50,15 +50,23 @@ def parse_cors_origins(value: str | None) -> list[str]:
 
 CORS_ORIGINS = parse_cors_origins(os.environ.get("ADAPTIQ_CORS_ORIGINS"))
 
-DEFAULT_MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024
-try:
-    MAX_UPLOAD_SIZE_BYTES = int(
-        os.environ.get(
-            "ADAPTIQ_MAX_UPLOAD_BYTES", str(DEFAULT_MAX_UPLOAD_SIZE_BYTES)
-        )
-    )
-except ValueError as error:
-    raise ValueError("ADAPTIQ_MAX_UPLOAD_BYTES must be a positive integer.") from error
+def _positive_int_setting(name: str, default: int) -> int:
+    raw_value = os.environ.get(name, str(default))
+    try:
+        value = int(raw_value)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a positive integer") from error
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
 
-if MAX_UPLOAD_SIZE_BYTES <= 0:
-    raise ValueError("ADAPTIQ_MAX_UPLOAD_BYTES must be a positive integer.")
+
+DEFAULT_MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024
+if "ADAPTIQ_MAX_UPLOAD_BYTES" in os.environ:
+    MAX_UPLOAD_SIZE_BYTES = _positive_int_setting(
+        "ADAPTIQ_MAX_UPLOAD_BYTES", DEFAULT_MAX_UPLOAD_SIZE_BYTES
+    )
+else:
+    MAX_UPLOAD_SIZE_BYTES = _positive_int_setting(
+        "ADAPTIQ_MAX_UPLOAD_SIZE_BYTES", DEFAULT_MAX_UPLOAD_SIZE_BYTES
+    )

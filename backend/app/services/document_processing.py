@@ -1,11 +1,14 @@
 from dataclasses import dataclass
 from io import BytesIO
-from zipfile import BadZipFile
+import re
+from zipfile import BadZipFile, ZipFile
 import zlib
 
 import pymupdf
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
+from docx.table import Table
+from docx.text.paragraph import Paragraph
 from lxml.etree import XMLSyntaxError
 
 
@@ -30,6 +33,13 @@ class ExtractedChunk:
     section_label: str | None
     page_number: int | None
     extracted_text: str
+
+
+def clean_text(text: str) -> str:
+    """Normalize extracted text while preserving meaningful line breaks."""
+    normalized = text.replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in normalized.split("\n")]
+    return "\n".join(lines).strip()
 
 
 def split_text_into_chunks(
@@ -76,7 +86,8 @@ def extract_document(file_type: str, file_bytes: bytes) -> list[ExtractedChunk]:
 
     chunks: list[ExtractedChunk] = []
     for block in blocks:
-        for text in split_text_into_chunks(block.text):
+        cleaned_text = clean_text(block.text)
+        for text in split_text_into_chunks(cleaned_text):
             chunks.append(
                 ExtractedChunk(
                     chunk_index=len(chunks),
@@ -94,6 +105,8 @@ def extract_document(file_type: str, file_bytes: bytes) -> list[ExtractedChunk]:
 
 
 def _extract_pdf(file_bytes: bytes) -> list[ExtractedBlock]:
+    if not file_bytes.startswith(b"%PDF-"):
+        raise DocumentProcessingError("The PDF signature is invalid.")
     try:
         with pymupdf.open(stream=file_bytes, filetype="pdf") as document:
             if document.is_encrypted:
@@ -116,6 +129,10 @@ def _extract_pdf(file_bytes: bytes) -> list[ExtractedBlock]:
 
 def _extract_docx(file_bytes: bytes) -> list[ExtractedBlock]:
     try:
+        with ZipFile(BytesIO(file_bytes)) as package:
+            names = set(package.namelist())
+            if "[Content_Types].xml" not in names or "word/document.xml" not in names:
+                raise DocumentProcessingError("The DOCX package structure is invalid.")
         document = Document(BytesIO(file_bytes))
     except (
         BadZipFile,
@@ -132,28 +149,31 @@ def _extract_docx(file_bytes: bytes) -> list[ExtractedBlock]:
     section_text: list[str] = []
     blocks: list[ExtractedBlock] = []
 
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
-        if not text:
-            continue
-        if paragraph.style and paragraph.style.name.startswith("Heading"):
-            if section_text:
-                blocks.append(
-                    ExtractedBlock(
-                        text="\n".join(section_text),
-                        section_label=section_label,
+    body = document.element.body
+    for child in body.iterchildren():
+        if child.tag.endswith("}p"):
+            paragraph = Paragraph(child, document)
+            text = paragraph.text.strip()
+            if not text:
+                continue
+            if paragraph.style and paragraph.style.name.startswith("Heading"):
+                if section_text:
+                    blocks.append(
+                        ExtractedBlock(
+                            text="\n".join(section_text),
+                            section_label=section_label,
+                        )
                     )
-                )
-                section_text = []
-            section_label = text
-        else:
-            section_text.append(text)
-
-    for table in document.tables:
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-            if cells:
-                section_text.append(" | ".join(cells))
+                    section_text = []
+                section_label = text
+            else:
+                section_text.append(text)
+        elif child.tag.endswith("}tbl"):
+            table = Table(child, document)
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    section_text.append(" | ".join(cells))
 
     if section_text:
         blocks.append(
