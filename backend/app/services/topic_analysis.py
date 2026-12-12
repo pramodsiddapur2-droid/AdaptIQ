@@ -184,6 +184,17 @@ def _importance_score(
     return round(min(1.0, max(0.0, score)), 3)
 
 
+def _importance_rationale(
+    description: str, evidence_count: int, importance_score: float
+) -> str:
+    return (
+        f"{description} Evidence found in {evidence_count} chunk(s). "
+        f"Importance = 0.40×foundational + 0.35×production-critical "
+        f"+ 0.15×evidence confidence + 0.10×catalog importance "
+        f"({importance_score:.3f})."
+    )
+
+
 def identify_topic_candidates(chunks: list[sqlite3.Row]) -> list[dict[str, object]]:
     candidates: dict[str, TopicCandidate] = {}
 
@@ -289,11 +300,10 @@ def identify_topic_candidates(chunks: list[sqlite3.Row]) -> list[dict[str, objec
             confidence,
             candidate.base_importance,
         )
-        rationale = (
-            f"{candidate.description} Evidence found in {len(candidate.evidence)} "
-            f"chunk(s). Importance = 0.40×foundational + 0.35×production-critical "
-            f"+ 0.15×evidence confidence + 0.10×catalog importance "
-            f"({importance:.3f})."
+        rationale = _importance_rationale(
+            candidate.description,
+            len(candidate.evidence),
+            importance,
         )
         results.append(
             {
@@ -333,7 +343,7 @@ def identify_topics_for_material(
         for candidate in candidates:
             key = normalize_topic_name(str(candidate["name"]))
             existing = connection.execute(
-                "SELECT id FROM topics WHERE lower(name) = ?",
+                "SELECT id, importance_score FROM topics WHERE lower(name) = ?",
                 (key,),
             ).fetchone()
             if existing is None:
@@ -361,16 +371,27 @@ def identify_topics_for_material(
                 )
             else:
                 topic_id = existing["id"]
+                importance_score = max(
+                    float(existing["importance_score"]),
+                    float(candidate["importance_score"]),
+                )
+                rationale = _importance_rationale(
+                    str(candidate["description"]),
+                    len(candidate["source_chunk_ids"]),
+                    importance_score,
+                )
                 connection.execute(
                     """
                     UPDATE topics
                     SET confidence = MAX(COALESCE(confidence, 0), ?),
-                        importance_score = MAX(importance_score, ?)
+                        importance_score = ?,
+                        rationale = ?
                     WHERE id = ?
                     """,
                     (
                         candidate["confidence"],
-                        candidate["importance_score"],
+                        importance_score,
+                        rationale,
                         topic_id,
                     ),
                 )

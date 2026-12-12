@@ -25,6 +25,16 @@ def create_docx(text: str) -> bytes:
     return stream.getvalue()
 
 
+def create_docx_sections(sections: list[tuple[str, str]]) -> bytes:
+    document = Document()
+    for heading, text in sections:
+        document.add_heading(heading, level=1)
+        document.add_paragraph(text)
+    stream = BytesIO()
+    document.save(stream)
+    return stream.getvalue()
+
+
 def upload_pdf(client: TestClient, filename: str, text: str) -> str:
     response = client.post(
         "/api/v1/materials",
@@ -113,6 +123,55 @@ def test_identify_stack_from_docx_terms(tmp_path, monkeypatch):
     assert stack["importance_score"] == 0.575
     assert stack["source_material_ids"] == [material_id]
     assert stack["source_chunk_ids"]
+
+
+def test_updated_importance_score_is_reflected_in_rationale(tmp_path, monkeypatch):
+    database_path = tmp_path / "topics.sqlite3"
+    monkeypatch.setattr("app.main.DATABASE_PATH", database_path)
+    monkeypatch.setattr("app.api.routes.materials.UPLOAD_DIR", tmp_path / "uploads")
+
+    with TestClient(app) as client:
+        first_upload = client.post(
+            "/api/v1/materials",
+            files={
+                "file": (
+                    "stack-intro.docx",
+                    create_docx("Stack is a data structure."),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        first_identification = client.post(
+            f"/api/v1/materials/{first_upload.json()['id']}/topics/identify"
+        )
+        second_upload = client.post(
+            "/api/v1/materials",
+            files={
+                "file": (
+                    "stack-details.docx",
+                    create_docx_sections(
+                        [
+                            ("Stack", "Push and pop operations."),
+                            ("Stack", "Stack overflow and underflow."),
+                            ("Stack", "Array implementation of stack."),
+                            ("Stack", "The stack data structure."),
+                        ]
+                    ),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                )
+            },
+        )
+        second_identification = client.post(
+            f"/api/v1/materials/{second_upload.json()['id']}/topics/identify"
+        )
+
+    assert first_upload.status_code == 201
+    assert first_identification.status_code == 200
+    assert second_upload.status_code == 201
+    assert second_identification.status_code == 200
+    stack = second_identification.json()["items"][0]
+    assert stack["importance_score"] == 0.622
+    assert "(0.622)." in stack["rationale"]
 
 
 def test_generic_push_and_pop_terms_do_not_identify_stack(tmp_path, monkeypatch):

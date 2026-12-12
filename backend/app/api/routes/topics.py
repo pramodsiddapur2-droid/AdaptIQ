@@ -126,6 +126,14 @@ def detect_prerequisites(
 def get_knowledge_graph(
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> KnowledgeGraphRead:
+    try:
+        detect_topic_prerequisites(connection)
+    except PrerequisiteCycleError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from error
+
     topics = list_topics(connection)
     edges = connection.execute(
         """

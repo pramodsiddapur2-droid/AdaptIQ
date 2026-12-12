@@ -105,6 +105,44 @@ def test_topic_detail_returns_prerequisite_and_dependent_ids(tmp_path, monkeypat
     assert rest_id in detail.json()["dependent_topic_ids"]
 
 
+def test_knowledge_graph_infers_edges_for_existing_topics(tmp_path, monkeypatch):
+    database_path = tmp_path / "graph.sqlite3"
+    monkeypatch.setattr("app.main.DATABASE_PATH", database_path)
+
+    with TestClient(app) as client:
+        connection = sqlite3.connect(database_path)
+        connection.executemany(
+            """
+            INSERT INTO topics
+                (id, name, category, difficulty_level, importance_score, rationale)
+            VALUES (?, ?, 'general', 'beginner', 0.5, 'seed')
+            """,
+            [
+                ("programming", "Programming Fundamentals"),
+                ("networking", "HTTP and Networking Fundamentals"),
+                ("rest", "REST API Design"),
+            ],
+        )
+        connection.commit()
+        connection.close()
+
+        graph = client.get("/api/v1/knowledge-graph")
+
+    assert graph.status_code == 200
+    ids_by_name = {node["name"]: node["id"] for node in graph.json()["nodes"]}
+    edges = {
+        (edge["topic_id"], edge["prerequisite_topic_id"])
+        for edge in graph.json()["edges"]
+    }
+    assert edges == {
+        (ids_by_name["REST API Design"], ids_by_name["Programming Fundamentals"]),
+        (
+            ids_by_name["REST API Design"],
+            ids_by_name["HTTP and Networking Fundamentals"],
+        ),
+    }
+
+
 def test_topological_sort_respects_dependencies_and_detects_cycles():
     order = topological_sort(
         ["foundation", "advanced"],
