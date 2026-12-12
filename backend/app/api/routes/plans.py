@@ -1,4 +1,6 @@
 import sqlite3
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -23,7 +25,6 @@ from app.services.scheduling import (
 )
 
 router = APIRouter(prefix="/plans", tags=["plans", "progress"])
-PROGRESS_NOT_IMPLEMENTED = "Progress writing and reporting are not implemented yet"
 
 
 @router.post(
@@ -116,30 +117,145 @@ def update_schedule(
     response_model=ProgressRead,
     responses={
         404: {"description": "Plan item not found"},
-        501: {"description": PROGRESS_NOT_IMPLEMENTED},
+        422: {"description": "Progress values are invalid"},
     },
     summary="Update learning progress for a plan item",
 )
 def update_progress(
-    plan_id: str, item_id: str, payload: ProgressUpdate
+    plan_id: str,
+    item_id: str,
+    payload: ProgressUpdate,
+    connection: sqlite3.Connection = Depends(get_connection),
 ) -> ProgressRead:
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=PROGRESS_NOT_IMPLEMENTED,
-    )
+    item = connection.execute(
+        """
+        SELECT id, estimated_hours
+        FROM plan_items
+        WHERE id = ? AND plan_id = ?
+        """,
+        (item_id, plan_id),
+    ).fetchone()
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Plan item not found",
+        )
+    if payload.hours_completed > item["estimated_hours"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="hours_completed cannot exceed the activity's estimated hours.",
+        )
+
+    now = datetime.now(timezone.utc)
+    completed_at = payload.completed_at
+    if payload.status == "completed" and completed_at is None:
+        completed_at = now
+    updated_at = now.isoformat()
+    completed_at_value = completed_at.isoformat() if completed_at else None
+    existing = connection.execute(
+        """
+        SELECT id FROM progress_entries
+        WHERE plan_item_id = ?
+        ORDER BY updated_at DESC, rowid DESC
+        LIMIT 1
+        """,
+        (item_id,),
+    ).fetchone()
+    progress_id = existing["id"] if existing else str(uuid4())
+
+    with connection:
+        if existing:
+            connection.execute(
+                """
+                UPDATE progress_entries
+                SET status = ?, hours_completed = ?, completed_at = ?,
+                    notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    payload.status,
+                    payload.hours_completed,
+                    completed_at_value,
+                    payload.notes,
+                    updated_at,
+                    progress_id,
+                ),
+            )
+        else:
+            connection.execute(
+                """
+                INSERT INTO progress_entries
+                    (id, plan_item_id, status, hours_completed,
+                     completed_at, notes, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    progress_id,
+                    item_id,
+                    payload.status,
+                    payload.hours_completed,
+                    completed_at_value,
+                    payload.notes,
+                    updated_at,
+                ),
+            )
+
+    row = connection.execute(
+        "SELECT * FROM progress_entries WHERE id = ?", (progress_id,)
+    ).fetchone()
+    return ProgressRead(**dict(row))
 
 
 @router.get(
     "/{plan_id}/progress",
     response_model=PlanProgressRead,
-    responses={
-        404: {"description": "Training plan not found"},
-        501: {"description": PROGRESS_NOT_IMPLEMENTED},
-    },
+    responses={404: {"description": "Training plan not found"}},
     summary="Get progress for a training plan",
 )
-def get_progress(plan_id: str) -> PlanProgressRead:
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail=PROGRESS_NOT_IMPLEMENTED,
+def get_progress(
+    plan_id: str,
+    connection: sqlite3.Connection = Depends(get_connection),
+) -> PlanProgressRead:
+    plan = connection.execute(
+        "SELECT id FROM training_plans WHERE id = ?", (plan_id,)
+    ).fetchone()
+    if plan is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Training plan not found",
+        )
+
+    total_items = connection.execute(
+        "SELECT COUNT(*) AS count FROM plan_items WHERE plan_id = ?",
+        (plan_id,),
+    ).fetchone()["count"]
+    rows = connection.execute(
+        """
+        SELECT progress_entries.*
+        FROM progress_entries
+        JOIN plan_items ON plan_items.id = progress_entries.plan_item_id
+        WHERE plan_items.plan_id = ?
+          AND progress_entries.id = (
+              SELECT latest.id
+              FROM progress_entries AS latest
+              WHERE latest.plan_item_id = progress_entries.plan_item_id
+              ORDER BY latest.updated_at DESC, latest.rowid DESC
+              LIMIT 1
+          )
+        ORDER BY plan_items.order_index
+        """,
+        (plan_id,),
+    ).fetchall()
+    entries = [ProgressRead(**dict(row)) for row in rows]
+    completed_items = sum(entry.status == "completed" for entry in entries)
+    completion_percentage = (
+        round(completed_items / total_items * 100, 2) if total_items else 0
+    )
+    return PlanProgressRead(
+        plan_id=plan_id,
+        total_items=total_items,
+        completed_items=completed_items,
+        completion_percentage=completion_percentage,
+        hours_completed=sum(entry.hours_completed for entry in entries),
+        entries=entries,
     )

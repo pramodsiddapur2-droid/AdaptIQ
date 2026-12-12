@@ -11,20 +11,20 @@ export default function MetricCard({ title, value, detail, change, icon: Icon, t
         <span
           className={`inline-flex items-center gap-0.5 rounded-md px-1.5 py-1 text-[9px] font-medium ${
             positive
-              ? "bg-emerald-500/[0.08] text-emerald-300"
-              : "bg-slate-500/[0.09] text-slate-400"
+              ? "bg-primary-container text-on-primary-container"
+              : "bg-surface-elevated text-on-surface-variant"
           }`}
         >
           {positive ? <ArrowUpRight size={11} /> : <ArrowDownRight size={11} />}
           {change}
         </span>
       </div>
-      <p className="mt-4 text-[10px] font-medium text-slate-500">{title}</p>
+      <p className="mt-4 text-[10px] font-medium text-on-surface-variant">{title}</p>
       <div className="mt-1 flex items-baseline gap-2">
-        <p className="text-[25px] font-semibold tracking-tight text-white sm:text-[28px]">
+        <p className="text-[25px] font-semibold tracking-tight text-on-surface sm:text-[28px]">
           {value}
         </p>
-        <span className="text-[9px] text-slate-600">{detail}</span>
+        <span className="text-[9px] text-on-surface-variant">{detail}</span>
       </div>
     </article>
   );

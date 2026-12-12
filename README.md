@@ -12,8 +12,8 @@ analysis, prerequisite graphs, plan generation, and adaptive scheduling.
   foundational and production-critical topics.
 - **Personalized plans:** generate learning, practice, and revision activities
   and adapt their schedules to a learner's available hours.
-- **Progress tracking:** schedule adaptation reads existing SQLite progress
-  entries; progress-writing and reporting endpoints remain unfinished.
+- **Progress tracking:** activity status and completed hours are stored in
+  SQLite and summarized for each learning plan.
 
 ## Project layout
 
@@ -94,7 +94,8 @@ Learning-engine endpoints (all under `/api/v1`):
 - `PATCH /plans/{plan_id}/schedule` — update availability and reschedule
   incomplete activities.
 - `PATCH /plans/{plan_id}/items/{item_id}/progress` and
-  `GET /plans/{plan_id}/progress` are not implemented yet and return HTTP 501.
+  `GET /plans/{plan_id}/progress` — update an activity's status and retrieve
+  plan completion totals. Progress entries persist across application restarts.
 
 Example plan-generation request:
 
@@ -118,9 +119,8 @@ Example schedule-adaptation request:
 
 The legacy `hours_per_week` field is also accepted for both plan creation and
 schedule updates. Providing both weekly and daily availability requires them
-to agree. Plan generation and retrieval are available, but this prototype
-does not provide an LLM, semantic duplicate detection, OCR, or progress-writing
-endpoints.
+to agree. This prototype does not provide an LLM, semantic duplicate
+detection, OCR, or multi-user progress aggregation.
 
 ## Local development
 
@@ -140,7 +140,44 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-The backend exposes `/health` and interactive API documentation at `/docs`.
+The backend exposes `/health` for database/storage readiness, `/health/live`
+for liveness, and interactive API documentation at `/docs`.
+
+## Deploy on Render
+
+Deploy the backend as a **Web Service** with `backend` as its root directory:
+
+- Build command: `pip install -r requirements.txt`
+- Start command: `sh start.sh`
+- Health check path: `/health`
+- Attach a persistent disk mounted at `/var/data`. SQLite and uploaded documents
+  must both be stored on this disk; keep the API to one instance while using
+  SQLite.
+
+Set these backend environment variables in Render:
+
+```text
+ADAPTIQ_DATABASE_PATH=/var/data/adaptiq.sqlite3
+ADAPTIQ_UPLOAD_DIR=/var/data/uploads
+ADAPTIQ_CORS_ORIGINS=https://<your-frontend>.onrender.com
+ADAPTIQ_MAX_UPLOAD_BYTES=26214400
+```
+
+`ADAPTIQ_CORS_ORIGINS` accepts a comma-separated list of exact HTTP(S) origins
+without trailing paths. The upload-size setting is optional; the default is
+25 MiB. Render supplies `PORT`, which `start.sh` uses (and defaults to port
+8000 for local use).
+
+Deploy the frontend as a **Static Site** with `frontend` as its root directory:
+
+- Build command: `npm ci && npm run build`
+- Publish directory: `dist`
+- Build environment variable:
+  `VITE_API_BASE_URL=https://<your-backend>.onrender.com`
+
+Set the frontend API URL at build time. `VITE_BACKEND_URL` is only for the local
+Vite proxy and does not configure a deployed static site. Never put secrets in
+`VITE_*` variables because Vite embeds them in browser assets.
 
 Install the backend dependencies and the test-only packages, then run tests
 from the backend directory:

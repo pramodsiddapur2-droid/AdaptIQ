@@ -1,126 +1,254 @@
 import {
-  Activity,
-  BookOpen,
-  Boxes,
+  ArrowLeftRight,
+  BarChart3,
   CalendarDays,
-  ChartNoAxesCombined,
-  ChevronLeft,
-  CircleHelp,
-  Command,
-  FileStack,
-  GitBranch,
+  Database,
+  FolderKanban,
+  HelpCircle,
   LayoutDashboard,
-  Sparkles,
+  Network,
+  Repeat,
+  Route,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Users,
+  UserRound,
+  X,
+  ClipboardCheck,
 } from "lucide-react";
+import { useWorkspace } from "../context/WorkspaceContext.jsx";
 
-const navigation = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "library", label: "Document Library", icon: FileStack, badge: "Soon" },
-  { id: "pipeline", label: "Processing Pipeline", icon: GitBranch, badge: "Soon" },
-  { id: "graph", label: "Knowledge Graph", icon: Boxes, badge: "Soon" },
-  { id: "roadmap", label: "Learning Roadmap", icon: BookOpen, badge: "Soon" },
-  { id: "schedule", label: "My Schedule", icon: CalendarDays, badge: "Soon" },
+export const NAV_GROUPS = [
   {
-    id: "progress",
-    label: "Progress & Analytics",
-    icon: ChartNoAxesCombined,
-    badge: "Soon",
+    label: "Overview",
+    items: [{ id: "dashboard", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    label: "Knowledge Intelligence",
+    items: [
+      { id: "library", label: "Document Library", icon: FolderKanban },
+      { id: "pipeline", label: "Processing Pipeline", icon: ArrowLeftRight },
+      { id: "graph", label: "Knowledge Graph", icon: Network },
+      { id: "health", label: "Content Health", icon: ShieldAlert },
+    ],
+  },
+  {
+    label: "My Learning",
+    items: [
+      { id: "roadmap", label: "Learning Roadmap", icon: Route },
+      { id: "schedule", label: "My Schedule", icon: CalendarDays },
+      { id: "practice", label: "Practice & Quizzes", icon: ClipboardCheck },
+      { id: "revision", label: "Revision Centre", icon: Repeat },
+    ],
+  },
+  {
+    label: "Insights & review",
+    items: [
+      { id: "team", label: "Team Overview", icon: Users },
+      { id: "analytics", label: "Analytics", icon: BarChart3 },
+      { id: "expert-review", label: "Expert Review", icon: ShieldCheck },
+    ],
   },
 ];
 
-export default function Sidebar({ isOpen, onNavigate, onClose }) {
+export default function Sidebar({ isOpen, onClose }) {
+  const {
+    activePage,
+    setActivePage,
+    materials,
+    topics,
+    activePlan,
+    backendStatus,
+    notify,
+  } = useWorkspace();
+
+  const failedOrQueuedCount = materials.filter(
+    (m) => m.extraction_status !== "completed"
+  ).length;
+  const generalOrLowConfTopics = topics.filter(
+    (t) => t.category === "general" || (t.confidence != null && t.confidence < 0.7)
+  ).length;
+  const healthBadgeCount = failedOrQueuedCount + generalOrLowConfTopics;
+
+  const revisionCount = activePlan
+    ? activePlan.items.filter((item) => item.activity_type === "revision").length
+    : 0;
+
+  function handleNavClick(id) {
+    setActivePage(id);
+    onClose();
+  }
+
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-40 flex w-[250px] flex-col border-r border-white/[0.06] bg-[#0d0c13] px-4 transition-transform duration-300 lg:translate-x-0 ${
-        isOpen ? "translate-x-0" : "-translate-x-full"
+      id="app-sidebar"
+      className={`app-sidebar fixed lg:sticky inset-y-0 left-0 z-40 w-[280px] max-w-[86vw] shrink-0 lg:h-screen bg-surface-sidebar border-r border-outline flex flex-col justify-between transform transition-transform duration-200 ease-out lg:translate-x-0 lg:visible ${
+        isOpen ? "translate-x-0 visible" : "-translate-x-full invisible"
       }`}
     >
-      <div className="flex h-[76px] items-center justify-between border-b border-white/[0.06] px-2">
-        <a href="#" className="flex items-center gap-3" aria-label="AdaptIQ home">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500 text-white shadow-lg shadow-violet-950/50">
-            <Command size={19} strokeWidth={2.2} />
-          </span>
-          <span>
-            <span className="block text-[17px] font-semibold tracking-tight text-white">
-              Adapt<span className="text-violet-300">IQ</span>
-            </span>
-            <span className="block text-[9px] font-semibold uppercase tracking-[0.19em] text-slate-500">
-              Learning workspace
-            </span>
-          </span>
-        </a>
-        <button
-          aria-label="Close navigation menu"
-          className="rounded-lg p-2 text-slate-500 hover:bg-white/5 hover:text-white lg:hidden"
-          onClick={onClose}
-        >
-          <ChevronLeft size={18} />
-        </button>
-      </div>
-
-      <div className="px-2 pt-7 pb-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-600">
-        Workspace
-      </div>
-      <nav aria-label="Main navigation" className="space-y-1">
-        {navigation.map(({ id, label, icon: Icon, badge }) => {
-          const active = id === "dashboard";
-          return (
+      <div className="min-h-0 flex flex-col flex-1">
+        {/* Brand & Engine Status */}
+        <div className="px-4 py-4 border-b border-outline-subtle flex flex-col gap-2">
+          <div className="flex items-center justify-between">
             <button
-              key={id}
-              aria-current={active ? "page" : undefined}
-              className={`group flex w-full items-center gap-3 rounded-xl px-3 py-[10px] text-left text-[12px] transition ${
-                active
-                  ? "bg-violet-500/[0.16] font-medium text-violet-200 ring-1 ring-inset ring-violet-400/[0.16]"
-                  : "text-slate-500 hover:bg-white/[0.04] hover:text-slate-200"
-              }`}
-              onClick={() => onNavigate(id)}
+              type="button"
+              onClick={() => handleNavClick("dashboard")}
+              className="flex items-center gap-2 text-on-surface text-left"
             >
-              <Icon
-                size={16}
-                strokeWidth={active ? 2 : 1.8}
-                className={
-                  active
-                    ? "text-violet-300"
-                    : "text-slate-600 group-hover:text-slate-300"
-                }
-              />
-              <span className="flex-1">{label}</span>
-              {badge && (
-                <span className="rounded-md border border-white/[0.06] px-1.5 py-0.5 text-[8px] uppercase tracking-wide text-slate-600">
-                  {badge}
-                </span>
-              )}
+              <svg
+                className="w-6 h-6 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <rect
+                  x="2"
+                  y="2"
+                  width="20"
+                  height="20"
+                  rx="5"
+                  fill="var(--color-primary-container)"
+                  stroke="var(--color-primary)"
+                  strokeWidth="1.5"
+                />
+                <circle cx="8" cy="16" r="2" fill="var(--color-success)" />
+                <circle cx="12" cy="10" r="2" fill="var(--color-primary)" />
+                <circle cx="17" cy="7" r="2" fill="var(--color-secondary)" />
+                <path
+                  d="M9.4 14.4L11 11.6M13.6 9.1L15.4 7.9"
+                  stroke="var(--color-on-surface)"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="font-headline text-[18px] font-semibold text-on-surface tracking-tight">
+                Adapt<span className="text-primary">IQ</span>
+              </span>
             </button>
-          );
-        })}
-      </nav>
-
-      <div className="mt-auto pb-4">
-        <div className="mb-4 rounded-2xl border border-violet-400/[0.12] bg-gradient-to-br from-violet-500/[0.12] to-fuchsia-500/[0.04] p-3.5">
-          <div className="mb-2 flex items-center gap-2 text-violet-200">
-            <Sparkles size={14} />
-            <span className="text-[11px] font-medium">Made for your growth</span>
+            <button
+              type="button"
+              className="lg:hidden rounded p-1 text-on-surface-variant hover:text-on-surface hover:bg-surface-card"
+              onClick={onClose}
+              aria-label="Close navigation"
+            >
+              <X size={18} />
+            </button>
           </div>
-          <p className="text-[10px] leading-[1.65] text-slate-500">
-            Your learning workspace, organized around your goals and time.
-          </p>
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-surface-card border border-outline-subtle">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                backendStatus === "online"
+                  ? "bg-primary"
+                  : backendStatus === "offline"
+                    ? "bg-danger"
+                    : "bg-warning"
+              }`}
+            />
+            <span className="font-mono text-[11px] text-on-surface-variant truncate">
+              Rule-based · {materials.length}{" "}
+              {materials.length === 1 ? "document" : "documents"}
+            </span>
+          </div>
         </div>
-        <button
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[11px] text-slate-500 transition hover:bg-white/[0.04] hover:text-slate-200"
-          onClick={() => onNavigate("help")}
+
+        {/* Navigation */}
+        <nav
+          aria-label="Primary"
+          className="px-3 py-4 flex flex-col gap-4 overflow-y-auto flex-1"
         >
-          <CircleHelp size={15} />
-          Help & feedback
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label}>
+              <p className="px-2 mb-1 font-label text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">
+                {group.label}
+              </p>
+              <ul className="flex flex-col gap-1">
+                {group.items.map(({ id, label, icon: Icon }) => {
+                  const isActive = activePage === id;
+                  const badge =
+                    id === "health" && healthBadgeCount > 0
+                      ? {
+                          value: healthBadgeCount,
+                          cls: "bg-warning-container text-on-warning-container",
+                        }
+                      : id === "revision" && revisionCount > 0
+                        ? {
+                            value: revisionCount,
+                            cls: "bg-secondary-container text-on-secondary-container",
+                          }
+                        : null;
+                  return (
+                    <li key={id}>
+                      <button
+                        type="button"
+                        onClick={() => handleNavClick(id)}
+                        aria-current={isActive ? "page" : undefined}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded text-left font-label text-[13px] font-medium transition-colors duration-150 ${
+                          isActive
+                            ? "bg-primary-container text-on-primary-container border border-outline"
+                            : "text-on-surface-variant hover:text-on-surface hover:bg-surface-card border border-transparent"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Icon size={17} className="shrink-0" aria-hidden="true" />
+                          <span className="truncate">{label}</span>
+                        </span>
+                        {badge && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-full font-mono text-[11px] tabular-nums shrink-0 ${badge.cls}`}
+                          >
+                            {badge.value}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      {/* Bottom Footer */}
+      <div className="px-3 py-3 border-t border-outline-subtle flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            notify({
+              type: "info",
+              title: "AdaptIQ Engine Guide",
+              message:
+                "Upload PDF/DOCX docs → Identify Topics → Inspect Knowledge Graph → Generate & Adapt your Plan.",
+            });
+          }}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-card font-label text-[12px] font-medium transition-colors"
+        >
+          <HelpCircle size={16} aria-hidden="true" />
+          <span>Help &amp; support</span>
         </button>
-        <div className="mt-3 flex items-center gap-3 border-t border-white/[0.06] px-2 pt-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-fuchsia-400 to-violet-600 text-[10px] font-semibold text-white">
-            JD
+        <button
+          type="button"
+          onClick={() => handleNavClick("schedule")}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-on-surface-variant hover:text-on-surface hover:bg-surface-card font-label text-[12px] font-medium transition-colors"
+        >
+          <Settings size={16} aria-hidden="true" />
+          <span>Schedule settings</span>
+        </button>
+        <div className="mt-1 pt-2 border-t border-outline-subtle flex items-center gap-2 px-1.5">
+          <div className="w-8 h-8 rounded-full bg-primary-container text-on-primary-container border border-outline flex items-center justify-center shrink-0">
+            <UserRound size={15} aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[11px] font-medium text-slate-200">Jordan Davis</p>
-            <p className="truncate text-[9px] text-slate-600">Demo learner</p>
+            <p className="font-label text-[12px] font-medium text-on-surface truncate">
+              Personal learner
+            </p>
+            <p className="font-body text-[11px] text-on-surface-variant truncate">
+              Local workspace
+            </p>
           </div>
-          <Activity size={14} className="text-slate-700" />
+          <Database size={14} className="text-muted shrink-0" aria-hidden="true" />
         </div>
       </div>
     </aside>

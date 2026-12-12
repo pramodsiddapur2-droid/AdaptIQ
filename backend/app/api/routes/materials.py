@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
-from app.core.config import UPLOAD_DIR
+from app.core.config import MAX_UPLOAD_SIZE_BYTES, UPLOAD_DIR
 from app.db.database import get_connection
 from app.models.entities import Material
 from app.schemas.materials import (
@@ -45,6 +45,7 @@ def _material_read(material: Material) -> MaterialRead:
     status_code=status.HTTP_201_CREATED,
     responses={
         200: {"model": MaterialUploadRead},
+        413: {"description": "File exceeds the configured upload size limit"},
         415: {"description": "Unsupported file type"},
         422: {"description": "Empty or unreadable document"},
     },
@@ -55,7 +56,7 @@ def upload_material(
     file: UploadFile = File(...),
     connection: sqlite3.Connection = Depends(get_connection),
 ) -> MaterialUploadRead:
-    filename = Path(file.filename or "").name
+    filename = Path((file.filename or "").replace("\\", "/")).name
     file_type = Path(filename).suffix.lower().lstrip(".")
     if file_type not in ALLOWED_FILE_TYPES:
         raise HTTPException(
@@ -63,7 +64,24 @@ def upload_material(
             detail="Only PDF and DOCX files are supported",
         )
 
-    file_bytes = file.file.read()
+    if file.size is not None and file.size > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                "File exceeds the configured maximum size of "
+                f"{MAX_UPLOAD_SIZE_BYTES} bytes."
+            ),
+        )
+
+    file_bytes = file.file.read(MAX_UPLOAD_SIZE_BYTES + 1)
+    if len(file_bytes) > MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                "File exceeds the configured maximum size of "
+                f"{MAX_UPLOAD_SIZE_BYTES} bytes."
+            ),
+        )
     if not file_bytes:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

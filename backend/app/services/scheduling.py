@@ -39,19 +39,24 @@ def adapt_training_schedule(
     progress_rows = connection.execute(
         """
         SELECT progress_entries.plan_item_id,
-               MAX(CASE WHEN progress_entries.status = 'completed' THEN 1 ELSE 0 END)
-                   AS is_completed,
-               MAX(progress_entries.hours_completed) AS hours_completed
+               progress_entries.status,
+               progress_entries.hours_completed
         FROM progress_entries
         JOIN plan_items ON plan_items.id = progress_entries.plan_item_id
         WHERE plan_items.plan_id = ?
-        GROUP BY progress_entries.plan_item_id
+          AND progress_entries.id = (
+              SELECT latest.id
+              FROM progress_entries AS latest
+              WHERE latest.plan_item_id = progress_entries.plan_item_id
+              ORDER BY latest.updated_at DESC, latest.rowid DESC
+              LIMIT 1
+          )
         """,
         (plan_id,),
     ).fetchall()
     progress_by_item = {
         row["plan_item_id"]: {
-            "is_completed": bool(row["is_completed"]),
+            "is_completed": row["status"] == "completed",
             "hours_completed": float(row["hours_completed"] or 0),
         }
         for row in progress_rows
